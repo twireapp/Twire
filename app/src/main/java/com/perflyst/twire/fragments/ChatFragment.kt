@@ -128,7 +128,10 @@ class ChatFragment : BindingFragment<FragmentChatBinding>(FragmentChatBinding::i
     private var selectedTabColorRes: Int? = null
     private var unselectedTabColorRes: Int? = null
     private var keyboardState: KeyboardState? = KeyboardState.CLOSED
-    private lateinit var defaultBackgroundColor: ColorFilter
+
+    /** Messages can't be sent until the chat connection is up, and are held back while it's lost. */
+    private var chatConnected = false
+    private var defaultBackgroundColor: ColorFilter? = null
     private var bottomSheetDialog: BottomSheetDialog? = null
 
     private enum class KeyboardState {
@@ -240,6 +243,9 @@ class ChatFragment : BindingFragment<FragmentChatBinding>(FragmentChatBinding::i
 
             override fun onConnectionChanged(state: WebsocketConnectionState) {
                 if (!this.isFragmentActive) return
+
+                chatConnected = state == WebsocketConnectionState.CONNECTED
+                updateSendButton()
 
                 @StringRes val message: Int = connectionMap[state] ?: return
 
@@ -720,13 +726,7 @@ class ChatFragment : BindingFragment<FragmentChatBinding>(FragmentChatBinding::i
             }
 
             override fun afterTextChanged(s: Editable?) {
-                if (fragment.sendText.isNotEmpty()) {
-                    mSendButton.setColorFilter(Service.getAccentColor(requireContext()))
-                    mSendButton.isClickable = true
-                } else {
-                    mSendButton.colorFilter = defaultBackgroundColor
-                    mSendButton.isClickable = false
-                }
+                updateSendButton()
             }
         })
         mSendText.onFocusChangeListener = OnFocusChangeListener { view: View?, hasFocus: Boolean ->
@@ -734,6 +734,16 @@ class ChatFragment : BindingFragment<FragmentChatBinding>(FragmentChatBinding::i
                 setKeyboardState(KeyboardState.SOFT)
             }
         }
+
+        // Start disabled until both text has been entered and the chat has connected.
+        updateSendButton()
+    }
+
+    private fun updateSendButton() {
+        val canSend = chatConnected && sendText.isNotEmpty()
+        if (canSend) mSendButton.setColorFilter(Service.getAccentColor(requireContext()))
+        else mSendButton.colorFilter = defaultBackgroundColor
+        mSendButton.isClickable = canSend
     }
 
     fun insertMentionSuggestion(mention: String) {
@@ -782,6 +792,9 @@ class ChatFragment : BindingFragment<FragmentChatBinding>(FragmentChatBinding::i
             return
         }
 
+        // The send button is disabled while disconnected, but the IME's send action isn't.
+        if (!chatConnected) return
+
         mSendButton.performHapticFeedback(vibrationFeedback)
 
         Timber.d("Sending Message: %s", message)
@@ -799,6 +812,9 @@ class ChatFragment : BindingFragment<FragmentChatBinding>(FragmentChatBinding::i
             getEmotesFromMessage(message, emotes),
             false
         )
+        // Send before touching the UI, so a failure further down can't swallow the message.
+        if (!chatManager.sendMessage(message)) return
+
         try {
             addMessage(chatMessage)
             Timber.d("Message added")
@@ -808,8 +824,6 @@ class ChatFragment : BindingFragment<FragmentChatBinding>(FragmentChatBinding::i
 
         setKeyboardState(KeyboardState.CLOSED)
         mSendText.setText("")
-
-        chatManager.sendMessage(message)
     }
 
     /**
