@@ -171,6 +171,10 @@ class ChatManager(aChannel: UserInfo, aVodId: String?, vodOffset: Int, aCallback
         val eventManager = twitchChat!!.eventManager
         eventManager.getEventHandler(SimpleEventHandler::class.java)
             .registerListener(this)
+
+        // The builder already started connecting, so state changes before the listener was
+        // registered were missed. Report where it is now.
+        onState(twitchChat!!.state)
     }
 
     private class VODComment(val contentOffset: Double, val data: JSONObject)
@@ -427,9 +431,17 @@ class ChatManager(aChannel: UserInfo, aVodId: String?, vodOffset: Int, aCallback
      * Send a message to a hashChannel on Twitch (Don't need to be on that hashChannel)
      *
      * @param message The message that will be sent
+     * @return false if the chat isn't connected yet and the message was not sent
      */
-    fun sendMessage(message: String?) {
-        twitchChat!!.sendMessage(channel.login, message)
+    fun sendMessage(message: String?): Boolean {
+        val chat = twitchChat
+        if (chat == null) {
+            Timber.w("Tried to send a message before the chat was connected")
+            return false
+        }
+
+        chat.sendMessage(channel.login, message)
+        return true
     }
 
     private fun readBadges(request: HystrixCommand<ChatBadgeSetList>): MutableMap<String, MutableMap<String, Badge>> {
